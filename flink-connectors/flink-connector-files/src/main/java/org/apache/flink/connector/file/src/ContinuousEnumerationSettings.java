@@ -23,6 +23,7 @@ import org.apache.flink.annotation.Internal;
 import java.io.Serializable;
 import java.time.Duration;
 
+import static org.apache.flink.util.Preconditions.checkArgument;
 import static org.apache.flink.util.Preconditions.checkNotNull;
 
 /**
@@ -34,20 +35,43 @@ public final class ContinuousEnumerationSettings implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
+    /** Default number of consecutive successful scans without a path before cleanup. */
+    public static final int DEFAULT_MAX_ABSENT_ROUNDS_BEFORE_CLEANUP = 5;
+
     private final Duration discoveryInterval;
 
+    private final int maxAbsentRoundsBeforeCleanup;
+
     public ContinuousEnumerationSettings(Duration discoveryInterval) {
+        this(discoveryInterval, DEFAULT_MAX_ABSENT_ROUNDS_BEFORE_CLEANUP);
+    }
+
+    public ContinuousEnumerationSettings(
+            Duration discoveryInterval, int maxAbsentRoundsBeforeCleanup) {
         this.discoveryInterval = checkNotNull(discoveryInterval);
+        checkArgument(
+                maxAbsentRoundsBeforeCleanup >= 0, "maxAbsentRoundsBeforeCleanup must be >= 0");
+        this.maxAbsentRoundsBeforeCleanup = maxAbsentRoundsBeforeCleanup;
     }
 
     public Duration getDiscoveryInterval() {
         return discoveryInterval;
     }
 
+    /** Returns the consecutive successful scan absence threshold; 0 disables cleanup. */
+    public int getMaxAbsentRoundsBeforeCleanup() {
+        return maxAbsentRoundsBeforeCleanup;
+    }
+
     // ------------------------------------------------------------------------
 
     @Override
     public String toString() {
-        return "ContinuousEnumerationSettings{" + "discoveryInterval=" + discoveryInterval + '}';
+        return "ContinuousEnumerationSettings{"
+                + "discoveryInterval="
+                + discoveryInterval
+                + ", maxAbsentRoundsBeforeCleanup="
+                + maxAbsentRoundsBeforeCleanup
+                + '}';
     }
 }
