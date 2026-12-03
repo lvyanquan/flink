@@ -35,13 +35,16 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nullable;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.apache.flink.util.Preconditions.checkArgument;
@@ -69,8 +72,13 @@ public class ContinuousFileSplitEnumerator
 
     private final long discoveryInterval;
 
+    private final int maxAbsentRoundsBeforeCleanup;
+
+    private final Map<Path, Integer> absentCounters;
+
     // ------------------------------------------------------------------------
 
+    /** Creates a continuous enumerator with absent-path cleanup disabled. */
     public ContinuousFileSplitEnumerator(
             SplitEnumeratorContext<FileSourceSplit> context,
             FileEnumerator enumerator,
@@ -78,19 +86,45 @@ public class ContinuousFileSplitEnumerator
             Path[] paths,
             Collection<Path> alreadyDiscoveredPaths,
             long discoveryInterval) {
+        this(
+                context,
+                enumerator,
+                splitAssigner,
+                paths,
+                alreadyDiscoveredPaths,
+                discoveryInterval,
+                0);
+    }
+
+    public ContinuousFileSplitEnumerator(
+            SplitEnumeratorContext<FileSourceSplit> context,
+            FileEnumerator enumerator,
+            FileSplitAssigner splitAssigner,
+            Path[] paths,
+            Collection<Path> alreadyDiscoveredPaths,
+            long discoveryInterval,
+            int maxAbsentRoundsBeforeCleanup) {
 
         checkArgument(discoveryInterval > 0L);
+        checkArgument(
+                maxAbsentRoundsBeforeCleanup >= 0, "maxAbsentRoundsBeforeCleanup must be >= 0");
         this.context = checkNotNull(context);
         this.enumerator = checkNotNull(enumerator);
         this.splitAssigner = checkNotNull(splitAssigner);
         this.paths = paths;
         this.discoveryInterval = discoveryInterval;
+        this.maxAbsentRoundsBeforeCleanup = maxAbsentRoundsBeforeCleanup;
         this.pathsAlreadyProcessed = new HashSet<>(alreadyDiscoveredPaths);
+        this.absentCounters = new HashMap<>();
         this.readersAwaitingSplit = new LinkedHashMap<>();
     }
 
     @Override
     public void start() {
+        LOG.info(
+                "Starting continuous file discovery every {} ms with absent-path cleanup threshold {} (0 disables cleanup)",
+                discoveryInterval,
+                maxAbsentRoundsBeforeCleanup);
         context.callAsync(
                 () -> enumerator.enumerateSplits(paths, 1),
                 this::processDiscoveredSplits,
@@ -122,15 +156,28 @@ public class ContinuousFileSplitEnumerator
     @Override
     public void addSplitsBack(List<FileSourceSplit> splits, int subtaskId) {
         LOG.debug("File Source Enumerator adds splits back: {}", splits);
-        splitAssigner.addSplits(splits);
+        if (maxAbsentRoundsBeforeCleanup == 0) {
+            splitAssigner.addSplits(splits);
+        } else {
+            final List<FileSourceSplit> nonStaleSplits =
+                    splits.stream()
+                            .filter(split -> pathsAlreadyProcessed.contains(split.path()))
+                            .collect(Collectors.toList());
+            splitAssigner.addSplits(nonStaleSplits);
+        }
     }
 
     @Override
     public PendingSplitsCheckpoint<FileSourceSplit> snapshotState(long checkpointId)
             throws Exception {
+        final Collection<FileSourceSplit> remaining =
+                maxAbsentRoundsBeforeCleanup > 0
+                        ? splitAssigner.remainingSplits().stream()
+                                .filter(split -> pathsAlreadyProcessed.contains(split.path()))
+                                .collect(Collectors.toList())
+                        : splitAssigner.remainingSplits();
         final PendingSplitsCheckpoint<FileSourceSplit> checkpoint =
-                PendingSplitsCheckpoint.fromCollectionSnapshot(
-                        splitAssigner.remainingSplits(), pathsAlreadyProcessed);
+                PendingSplitsCheckpoint.fromCollectionSnapshot(remaining, pathsAlreadyProcessed);
 
         LOG.debug("Source Checkpoint is {}", checkpoint);
         return checkpoint;
@@ -144,13 +191,66 @@ public class ContinuousFileSplitEnumerator
             return;
         }
 
-        final Collection<FileSourceSplit> newSplits =
-                splits.stream()
-                        .filter((split) -> pathsAlreadyProcessed.add(split.path()))
-                        .collect(Collectors.toList());
+        final boolean cleanupEnabled = maxAbsentRoundsBeforeCleanup > 0;
+        final Set<Path> currentPaths = cleanupEnabled ? new HashSet<>() : null;
+        final Collection<FileSourceSplit> newSplits = new ArrayList<>(splits.size());
+        for (FileSourceSplit split : splits) {
+            if (cleanupEnabled) {
+                currentPaths.add(split.path());
+            }
+            if (pathsAlreadyProcessed.add(split.path())) {
+                newSplits.add(split);
+            }
+        }
+
+        if (cleanupEnabled) {
+            cleanupAbsentPaths(currentPaths);
+        }
+
         splitAssigner.addSplits(newSplits);
 
         assignSplits();
+    }
+
+    private void cleanupAbsentPaths(Set<Path> currentPaths) {
+        currentPaths.forEach(absentCounters::remove);
+
+        for (Path path : pathsAlreadyProcessed) {
+            if (!currentPaths.contains(path)) {
+                absentCounters.compute(path, (ignoredPath, count) -> count == null ? 1 : count + 1);
+            }
+        }
+
+        // Collecting pending splits may be expensive, so defer it until cleanup is possible.
+        boolean thresholdReached = false;
+        for (int count : absentCounters.values()) {
+            if (count >= maxAbsentRoundsBeforeCleanup) {
+                thresholdReached = true;
+                break;
+            }
+        }
+        if (!thresholdReached) {
+            return;
+        }
+
+        final Set<Path> pathsInAssigner =
+                splitAssigner.remainingSplits().stream()
+                        .map(FileSourceSplit::path)
+                        .collect(Collectors.toSet());
+        absentCounters
+                .entrySet()
+                .removeIf(
+                        entry -> {
+                            if (entry.getValue() >= maxAbsentRoundsBeforeCleanup
+                                    && !pathsInAssigner.contains(entry.getKey())) {
+                                pathsAlreadyProcessed.remove(entry.getKey());
+                                LOG.debug(
+                                        "Cleaned up absent path {} from pathsAlreadyProcessed",
+                                        entry.getKey());
+                                return true;
+                            }
+                            return false;
+                        });
     }
 
     private void assignSplits() {

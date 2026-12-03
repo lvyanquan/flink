@@ -269,7 +269,13 @@ public class FileSystemTableSource extends AbstractFileSystemTable
 
         tableOptions
                 .getOptional(FileSystemConnectorOptions.SOURCE_MONITOR_INTERVAL)
-                .ifPresent(fileSourceBuilder::monitorContinuously);
+                .ifPresent(
+                        interval ->
+                                fileSourceBuilder.monitorContinuously(
+                                        interval,
+                                        tableOptions.get(
+                                                FileSystemConnectorOptions
+                                                        .SOURCE_MONITOR_INTERVAL_MAX_ABSENT_ROUNDS)));
         tableOptions
                 .getOptional(FileSystemConnectorOptions.SOURCE_PATH_REGEX_PATTERN)
                 .ifPresent(

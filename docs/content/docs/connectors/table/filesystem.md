@@ -131,15 +131,26 @@ You can enable continuous directory watching by configuring the option `source.m
         <td style="word-wrap: break-word;">(none)</td>
         <td>Duration</td>
         <td>The interval in which the source checks for new files. The interval must be greater than 0. 
-        Each file is uniquely identified by its path, and will be processed once, as soon as it's discovered. 
-        The set of files already processed is kept in state during the whole lifecycle of the source, 
-        so it's persisted in checkpoints and savepoints together with the source state. 
+        Each file is uniquely identified by its path and is processed when that path is first discovered.
+        Discovered paths are kept in state unless removed by absent-path cleanup,
+        and are persisted in checkpoints and savepoints together with the source state.
         Shorter intervals mean that files are discovered more quickly, 
         but also imply more frequent listing or directory traversal of the file system / object store. 
         If this config option is not set, the provided path will be scanned once, hence the source will be bounded.</td>
     </tr>
+    <tr>
+        <td><h5>source.monitor-interval.max-absent-rounds</h5></td>
+        <td style="word-wrap: break-word;">5</td>
+        <td>Integer</td>
+        <td>The number of consecutive successful scans in which a discovered path must be absent before it is removed from the discovered-path state, provided it has no splits pending assignment.
+        0 disables cleanup. Absence counts restart after recovery.
+        If a removed path reappears, its file is read again. Only effective when <code>source.monitor-interval</code> is configured.</td>
+    </tr>
   </tbody>
 </table>
+
+Cleanup relies on successful scans returning all relevant files with consistent scan scope and filtering rules.
+A successful scan alone does not guarantee a complete snapshot.
 
 ### Available Metadata
 

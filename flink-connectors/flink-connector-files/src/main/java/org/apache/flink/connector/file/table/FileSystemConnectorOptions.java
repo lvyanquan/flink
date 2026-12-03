@@ -53,12 +53,23 @@ public class FileSystemConnectorOptions {
                     .noDefaultValue()
                     .withDescription(
                             "The interval in which the source checks for new files. The interval must be greater than 0. "
-                                    + "Each file is uniquely identified by its path, and will be processed once, as soon as it's discovered. "
-                                    + "The set of files already processed is kept in state during the whole lifecycle of the source, "
-                                    + "so it's persisted in checkpoints and savepoints together with the source state. "
+                                    + "Each file is uniquely identified by its path and processed when that path is first discovered. "
+                                    + "Discovered paths are kept in state unless removed by absent-path cleanup, "
+                                    + "and are persisted in checkpoints and savepoints together with the source state. "
                                     + "Shorter intervals mean that files are discovered more quickly, "
                                     + "but also imply more frequent listing or directory traversal of the file system / object store. "
                                     + "If this config option is not set, the provided path will be scanned once, hence the source will be bounded.");
+
+    public static final ConfigOption<Integer> SOURCE_MONITOR_INTERVAL_MAX_ABSENT_ROUNDS =
+            key("source.monitor-interval.max-absent-rounds")
+                    .intType()
+                    .defaultValue(5)
+                    .withDescription(
+                            "The number of consecutive successful discovery rounds a path must be absent "
+                                    + "before it is removed from discovered-path state, provided it has no splits pending assignment. "
+                                    + "A file that reappears after its path has been cleaned up will be read again. "
+                                    + "A value of 0 disables cleanup and retains all discovered paths. "
+                                    + "Only effective when source.monitor-interval is set.");
 
     public static final ConfigOption<FileStatisticsType> SOURCE_REPORT_STATISTICS =
             key("source.report-statistics")

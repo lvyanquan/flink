@@ -133,13 +133,24 @@ path
         <td style="word-wrap: break-word;">(无)</td>
         <td>Duration</td>
         <td> 设置新文件的监控时间间隔，并且必须设置 > 0 的值。 
-        每个文件都由其路径唯一标识，一旦发现新文件，就会处理一次。 
-        已处理的文件在 source 的整个生命周期内存储在 state 中，因此，source 的 state 在 checkpoint 和 savepoint 时进行保存。 
+        每个文件都由其路径唯一标识，首次发现该路径时就会处理文件。
+        已发现的路径存储在 state 中，除非被缺席路径清理移除，并随 source 的 state 保存在 checkpoint 和 savepoint 中。
         更短的时间间隔意味着文件被更快地发现，但也意味着更频繁地遍历文件系统/对象存储。 
         如果未设置此配置选项，则提供的路径仅被扫描一次，因此源将是有界的。</td>
     </tr>
+    <tr>
+        <td><h5>source.monitor-interval.max-absent-rounds</h5></td>
+        <td style="word-wrap: break-word;">5</td>
+        <td>Integer</td>
+        <td>已发现路径在成功扫描中连续缺席达到此轮数，且没有待分配的 split 时，从已发现路径状态中移除该路径。
+        0 关闭清理。恢复后缺席轮数重新累计。
+        清理后的路径再次出现时会重新读取文件。仅在配置了 <code>source.monitor-interval</code> 时有效。</td>
+    </tr>
   </tbody>
 </table>
+
+清理依赖成功扫描完整返回相关文件，且扫描范围和过滤规则保持一致。
+扫描成功本身并不保证返回完整快照。
 
 <a name="available-metadata"></a>
 

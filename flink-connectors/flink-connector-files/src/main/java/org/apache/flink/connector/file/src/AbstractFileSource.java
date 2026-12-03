@@ -215,7 +215,8 @@ public abstract class AbstractFileSource<T, SplitT extends FileSourceSplit>
                             splitAssigner,
                             inputPaths,
                             alreadyProcessedPaths,
-                            continuousEnumerationSettings.getDiscoveryInterval().toMillis()));
+                            continuousEnumerationSettings.getDiscoveryInterval().toMillis(),
+                            continuousEnumerationSettings.getMaxAbsentRoundsBeforeCleanup()));
         }
     }
 
@@ -294,15 +295,30 @@ public abstract class AbstractFileSource<T, SplitT extends FileSourceSplit>
          * <p>The interval in which the source checks for new files is the {@code
          * discoveryInterval}. Shorter intervals mean that files are discovered more quickly, but
          * also imply more frequent listing or directory traversal of the file system / object
-         * store.
+         * store. Absent paths without pending splits are forgotten after five consecutive
+         * successful scans; use {@link #monitorContinuously(Duration, int)} with 0 to retain all
+         * paths.
          */
         public SELF monitorContinuously(Duration discoveryInterval) {
+            return monitorContinuously(
+                    discoveryInterval,
+                    ContinuousEnumerationSettings.DEFAULT_MAX_ABSENT_ROUNDS_BEFORE_CLEANUP);
+        }
+
+        /**
+         * Enables continuous monitoring with the given absent-path cleanup threshold (0 disables
+         * cleanup).
+         */
+        public SELF monitorContinuously(
+                Duration discoveryInterval, int maxAbsentRoundsBeforeCleanup) {
             checkNotNull(discoveryInterval, "discoveryInterval");
             checkArgument(
                     !(discoveryInterval.isNegative() || discoveryInterval.isZero()),
                     "discoveryInterval must be > 0");
 
-            this.continuousSourceSettings = new ContinuousEnumerationSettings(discoveryInterval);
+            this.continuousSourceSettings =
+                    new ContinuousEnumerationSettings(
+                            discoveryInterval, maxAbsentRoundsBeforeCleanup);
             return self();
         }
 
